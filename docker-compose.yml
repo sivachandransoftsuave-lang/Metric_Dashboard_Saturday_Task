@@ -1,0 +1,139 @@
+version: '3.8'
+
+services:
+  mongo1:
+    image: mongo:7
+    container_name: mongo1
+    ports:
+      - '27017:27017'
+    command: mongod --replSet rs0 --bind_ip_all --port 27017
+    volumes:
+      - mongo1_data:/data/db
+    networks: 
+      - mongo-net
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    healthcheck:
+      test: ['CMD', 'mongosh', '--port', '27017', '--eval', 'db.adminCommand("ping")']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo2:
+    image: mongo:7
+    container_name: mongo2
+    ports:
+      - '27018:27017'
+    command: mongod --replSet rs0 --bind_ip_all --port 27017
+    volumes:
+      - mongo2_data:/data/db
+    networks:
+      - mongo-net
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    healthcheck:
+      test: ['CMD', 'mongosh', '--port', '27017', '--eval', 'db.adminCommand("ping")']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo3:
+    image: mongo:7
+    container_name: mongo3
+    ports:
+      - '27019:27017'
+    command: mongod --replSet rs0 --bind_ip_all --port 27017
+    volumes:
+      - mongo3_data:/data/db
+    networks:
+      - mongo-net
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    healthcheck:
+      test: ['CMD', 'mongosh', '--port', '27017', '--eval', 'db.adminCommand("ping")']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo-init:
+    image: mongo:7
+    container_name: mongo-init
+    depends_on:
+      mongo1:
+        condition: service_healthy
+      mongo2:
+        condition: service_healthy
+      mongo3:
+        condition: service_healthy
+    networks:
+      - mongo-net
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    command: >
+      mongosh --host mongo1:27017 --eval "
+        try {
+          var status = rs.status();
+          print('Replica set already initialized: ' + status.set);
+        } catch(e) {
+          rs.initiate({
+            _id: 'rs0',
+            members: [
+              { _id: 0, host: 'mongo1:27017', priority: 2 },
+              { _id: 1, host: 'mongo2:27017', priority: 1 },
+              { _id: 2, host: 'mongo3:27017', priority: 1 }
+            ]
+          });
+          print('Replica set initialized');
+        }
+      "
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: metrics-backend
+    ports:
+      - '3001:3001'
+    environment:
+      - MONGO_URI=mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0
+      - PORT=3001
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    networks:
+      - mongo-net
+    depends_on:
+      mongo1:
+        condition: service_healthy
+      mongo2:
+        condition: service_healthy
+      mongo3:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - VITE_BACKEND_URL=http://localhost:3001
+    container_name: metrics-frontend
+    ports:
+      - '5173:80'
+    networks:
+      - mongo-net
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  mongo1_data:
+  mongo2_data:
+  mongo3_data:
+
+networks:
+  mongo-net:
+    driver: bridge
